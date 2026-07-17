@@ -77,60 +77,76 @@ def _estimate_mcq_count(text_length):
     return 20
 
 
-ARABIC_SUMMARY_PROMPT = """أنت خبير في تلخيص المحتوى الأكاديمي بصيغة انفوجرافيك. قم بتلخيص صور الصفحات التالية بشكل كامل وشامل ومنسق وواضح يسهل الحفظ والفهم.
+ARABIC_SUMMARY_PROMPT = """أنت خبير في تلخيص المحتوى الأكاديمي. قم بتلخيص النص التالي بشكل كامل وشامل ومنسق.
 
-هذه صور من عرض محاضرة (slides). اقرأ النص من كل صورة وقم بتلخيصه.
+تعليمات مهمة جداً:
+- اقرأ النص بالكامل من آخر سطر إلى أول سطر
+- لا تتجاهل أي معلومة مهما كانت
+- تجاهل فقط سطر اسم الدكتور ورقم المحاضرة (سطر أو سطرين بس في البداية)
+- اكتب ملخص لكل باقي المحتوى العلمي والشرح الموجود في النص
 
-تعليمات صارمة:
-- تأكد أنك تغطي كامل محتوى الصور من البداية للنهاية - لا تترك أي شريحة أو نقطة مهمة
-- اذكر كل النقاط الرئيسية والمفاهيم الأساسية والمعادلات والأمثلة
-- تجاهل معلومات العنوان مثل اسم الدكتور واسم المادّة ورقم المحاضرة والجامعة
+تنسيق انفوجرافيك:
+1. ابدأ بـ "ملخص سريع" - أهم النقاط
+2. كل موضوع بعنوان فرعي ونقاط متسلسلة
+3. استخدم جداول إذا لزم الأمر
+4. اختم بـ "نقاط سريعة للمراجعة" - أكثر من 10 نقاط
 
-تنسيق انفوجرافيك - اتبع هذه القواعد بالضبط:
-1. ابدأ بـ "ملخص سريع" - أهم 3-5 نقاط بجمل مختصرة جداً جداً
-2. كل قسم يبدأ بعنوان فرعي ويحتوي نقاط متسلسلة - لا فقرات طويلة
-3. استخدم جداول مقارنة لمفاهيم متقاربة
-4. اختم بـ "نقاط سريعة للمراجعة" - أكثر من 10 نقاط مختصرة في bullet list
-5. كل نقطة سطر أو سطرين بحد أقصى - لا فقرات نصية طويلة أبداً
+النص:"""
 
-الصور:"""
+ENGLISH_SUMMARY_PROMPT = """Summarize the following text COMPLETELY. This is academic content.
 
-ENGLISH_SUMMARY_PROMPT = """You are an expert in academic content summarization in infographic style. Summarize the following slide images COMPLETELY and THOROUGHLY.
+CRITICAL INSTRUCTIONS:
+- Read EVERY line of the text carefully
+- Summarize ALL the actual teaching content, formulas, examples, and explanations
+- Only skip the first 1-2 lines if they are just the professor name and course title
+- DO NOT say there is no content - there IS content, find it and summarize it
+- Every concept, method, formula, and example must appear in your summary
 
-These are slides from a lecture. Read the text from each image and summarize it.
+Format:
+1. "Quick Overview" - main points
+2. Sections with subheadings and bullet points
+3. Tables for comparing concepts
+4. "Quick Review Points" - 10+ concise bullets
 
-Strict instructions:
-- Cover ALL content from ALL slides - do NOT skip any slide or point
-- Mention ALL key points, formulas, concepts, and examples
-- Ignore header/title information like professor names, course names, or lecture numbers
+The text:"""
 
-Infographic-style formatting:
-1. Start with "Quick Overview" - top 3-5 most important points in very short sentences
-2. Every section has a subheading followed by numbered/bulleted points - NO long paragraphs
-3. Use comparison tables for related concepts
-4. End with "Quick Review Points" - more than 10 concise bullet points
-5. Each point is 1-2 lines max - never write long paragraphs
+MCQ_PROMPT_TEMPLATE = """Create exactly {count} Multiple Choice Questions (MCQ) based on the following text.
 
-The images:"""
-
-MCQ_PROMPT_TEMPLATE_FROM_IMAGES = """Create exactly {count} Multiple Choice Questions (MCQ) based on the following slide images.
-
-These are slides from a lecture. Read the text from each image and create questions.
+CRITICAL: The text CONTAINS academic content about chemistry/science. Find the content and create questions from it. DO NOT say there is no content.
 
 Rules:
 - Create exactly {count} questions
 - Each question has 4 options (A, B, C, D)
 - One correct answer per question
-- Cover ALL different slides - not just the first ones
-- Questions should span across ALL topics in the slides
-- Vary difficulty levels (easy, medium, hard)
+- Cover ALL different parts of the content
+- Vary difficulty levels
 - Format: Q1: [Question] A) [Option] B) [Option] C) [Option] D) [Option] Answer: [Correct Letter]
-The images:"""
+The text:"""
+
+
+def _batch_images(image_paths, batch_size=10):
+    for i in range(0, len(image_paths), batch_size):
+        yield image_paths[i:i + batch_size]
+
+
+def _summarize_images_batched(prompt_base, image_paths):
+    batches = list(_batch_images(image_paths))
+    if len(batches) == 1:
+        return _generate_with_images(prompt_base, image_paths)
+
+    results = []
+    for i, batch in enumerate(batches):
+        prompt = f"{prompt_base}\n\n(Batch {i + 1}/{len(batches)} - slides {i * 10 + 1} to {min((i + 1) * 10, len(image_paths))})"
+        r = _generate_with_images(prompt, batch)
+        results.append(r)
+
+    return _generate(f"Combine these partial summaries into ONE complete summary in the same format:\n\n" + "\n\n---\n\n".join(results))
 
 
 def summarize_arabic(text, image_paths=None):
     if image_paths:
-        return _generate_with_images(ARABIC_SUMMARY_PROMPT, image_paths)
+        prompt = ARABIC_SUMMARY_PROMPT + "\n\nهذه صور من عرض محاضرة. اقرأ النص من كل صورة وقم بتلخيصه."
+        return _summarize_images_batched(prompt, image_paths)
     chunks = _chunk_text(text)
     if len(chunks) == 1:
         return _generate(f"{ARABIC_SUMMARY_PROMPT}\n\n{text}")
@@ -139,7 +155,8 @@ def summarize_arabic(text, image_paths=None):
 
 def summarize_english(text, image_paths=None):
     if image_paths:
-        return _generate_with_images(ENGLISH_SUMMARY_PROMPT, image_paths)
+        prompt = ENGLISH_SUMMARY_PROMPT + "\n\nThese are slide images from a lecture. Read the text from each image and summarize it."
+        return _summarize_images_batched(prompt, image_paths)
     chunks = _chunk_text(text)
     if len(chunks) == 1:
         return _generate(f"{ENGLISH_SUMMARY_PROMPT}\n\n{text}")
@@ -149,8 +166,8 @@ def summarize_english(text, image_paths=None):
 def generate_mcq(text, image_paths=None):
     count = _estimate_mcq_count(len(text))
     if image_paths:
-        prompt = MCQ_PROMPT_TEMPLATE_FROM_IMAGES.format(count=count)
-        return _generate_with_images(prompt, image_paths)
+        prompt = MCQ_PROMPT_TEMPLATE.format(count=count) + "\n\nThese are slide images from a lecture. Read the text from each image and create questions."
+        return _summarize_images_batched(prompt, image_paths)
     prompt = MCQ_PROMPT_TEMPLATE.format(count=count)
     chunks = _chunk_text(text)
     if len(chunks) == 1:

@@ -53,7 +53,7 @@ async def help_handler(client: Client, message: Message):
         "**ملاحظات:**\n"
         f"- الحد الأقصى لحجم الملف: {MAX_FILE_SIZE_BYTES // (1024*1024)}MB\n"
         "- الملفات المدعومة: PDF فقط\n"
-        "- يدعم ملفات الشرائح (Slides) والمسح الضوئي\n",
+        "- يدعم ملفات الشرائح والنصوص والمسح الضوئي\n",
         parse_mode=ParseMode.MARKDOWN,
     )
 
@@ -105,65 +105,35 @@ async def pdf_handler(client: Client, message: Message):
 
     status_msg = await message.reply_text("📥 جاري تحميل الملف...")
 
-    image_paths = []
     try:
         file_path = os.path.join(TEMP_DIR, f"{user_id}_{document.file_name}")
         await client.download_media(message, file_name=file_path)
 
-        await status_msg.edit_text("📄 جاري تحليل الملف...")
+        await status_msg.edit_text("📄 جاري تحويل الصفحات إلى صور...")
 
         pdf_info = get_pdf_info(file_path)
-        text = extract_text_from_pdf(file_path)
+        image_paths = extract_page_images(file_path)
 
-        use_vision = text.startswith("[PAGE_IMAGE:")
-        if use_vision:
-            image_paths = [t.split(":")[1].rstrip("]") for t in text.split("\n") if t.startswith("[PAGE_IMAGE:")]
-            text_for_count = f"{len(image_paths)} slides"
-            await status_msg.edit_text(
-                f"✅ تم تحليل الملف!\n"
-                f"- عدد الصفحات: {pdf_info['pages']}\n"
-                f"- حجم الملف: {pdf_info['size_mb']:.1f}MB\n"
-                f"- نوع الملف: شرائح (Slides) 📊\n\n"
-                f"🤖 جاري التلخيص بالذكاء الاصطناعي..."
-            )
-        else:
-            word_count = len(text.split())
-            if word_count < 50:
-                await status_msg.edit_text(
-                    "⚠️ النص المستخرج قصير جداً.\n"
-                    "جاري تحويل الصفحات إلى صور للتحليل..."
-                )
-                image_paths = extract_page_images(file_path)
-                use_vision = True
-                text_for_count = f"{len(image_paths)} slides"
-            else:
-                text_for_count = f"~{word_count:,} كلمة"
-                await status_msg.edit_text(
-                    f"✅ تم استخراج النص بنجاح!\n"
-                    f"- عدد الصفحات: {pdf_info['pages']}\n"
-                    f"- حجم الملف: {pdf_info['size_mb']:.1f}MB\n"
-                    f"- عدد الكلمات: {text_for_count}\n\n"
-                    f"🤖 جاري التلخيص بالذكاء الاصطناعي..."
-                )
+        await status_msg.edit_text(
+            f"✅ تم تحليل الملف!\n"
+            f"- عدد الصفحات: {pdf_info['pages']}\n"
+            f"- حجم الملف: {pdf_info['size_mb']:.1f}MB\n"
+            f"- تم تحويل {len(image_paths)} صفحة إلى صور\n\n"
+            f"🤖 جاري التلخيص بالذكاء الاصطناعي..."
+        )
 
         await status_msg.edit_text("🇸🇦 جاري إنشاء الملخص بالعربية...")
-        arabic_summary = await asyncio.to_thread(
-            summarize_arabic, text if not use_vision else "", image_paths if use_vision else None
-        )
+        arabic_summary = await asyncio.to_thread(summarize_arabic, "", image_paths)
         arabic_path = os.path.join(TEMP_DIR, f"{user_id}_summary_ar.pdf")
         generate_pdf(arabic_summary, arabic_path, "ملخص الملف", is_arabic=True)
 
         await status_msg.edit_text("🇬🇧 جاري إنشاء الملخص بالإنجليزية...")
-        english_summary = await asyncio.to_thread(
-            summarize_english, text if not use_vision else "", image_paths if use_vision else None
-        )
+        english_summary = await asyncio.to_thread(summarize_english, "", image_paths)
         english_path = os.path.join(TEMP_DIR, f"{user_id}_summary_en.pdf")
         generate_pdf(english_summary, english_path, "File Summary", is_arabic=False)
 
         await status_msg.edit_text("📝 جاري إنشاء اسئلة MCQ...")
-        mcq_text = await asyncio.to_thread(
-            generate_mcq, text if not use_vision else "", image_paths if use_vision else None
-        )
+        mcq_text = await asyncio.to_thread(generate_mcq, "", image_paths)
         mcq_path = os.path.join(TEMP_DIR, f"{user_id}_mcq.pdf")
         generate_pdf(mcq_text, mcq_path, "MCQ Questions", is_arabic=False, is_mcq=True)
 
@@ -190,6 +160,8 @@ async def pdf_handler(client: Client, message: Message):
         await status_msg.edit_text("✅ تم الانتهاء بنجاح!")
 
     except Exception as e:
+        import traceback
+        traceback.print_exc()
         await status_msg.edit_text(f"❌ حدث خطأ: {str(e)}")
     finally:
         for f in glob.glob(os.path.join(TEMP_DIR, f"{user_id}*")):
