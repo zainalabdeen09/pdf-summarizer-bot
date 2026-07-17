@@ -1,0 +1,8 @@
+pyrogram>=2.0.106
+tgcrypto
+pdfplumber
+reportlab
+python-dotenv
+openai
+arabic-reshaper
+python-bidi
