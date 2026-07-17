@@ -7,7 +7,7 @@ client = OpenAI(
     base_url="https://openrouter.ai/api/v1",
     api_key=OPENROUTER_API_KEY,
 )
-TEXT_MODEL = "tencent/hy3:free"
+TEXT_MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free"
 VISION_MODEL = "nvidia/nemotron-nano-12b-v2-vl:free"
 
 
