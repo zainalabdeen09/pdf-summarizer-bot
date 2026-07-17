@@ -1,4 +1,5 @@
 import time
+import base64
 from openai import OpenAI
 from config import OPENROUTER_API_KEY
 
@@ -6,7 +7,8 @@ client = OpenAI(
     base_url="https://openrouter.ai/api/v1",
     api_key=OPENROUTER_API_KEY,
 )
-MODEL = "tencent/hy3:free"
+TEXT_MODEL = "tencent/hy3:free"
+VISION_MODEL = "nvidia/nemotron-nano-12b-v2-vl:free"
 
 
 def _chunk_text(text, max_chars=180000):
@@ -23,7 +25,7 @@ def _generate(prompt, retries=3):
     for attempt in range(retries):
         try:
             r = client.chat.completions.create(
-                model=MODEL,
+                model=TEXT_MODEL,
                 max_tokens=8192,
                 messages=[{"role": "user", "content": prompt}],
             )
@@ -32,6 +34,32 @@ def _generate(prompt, retries=3):
             if attempt < retries - 1:
                 wait = (attempt + 1) * 5
                 print(f"Retry {attempt + 1}/{retries} after {wait}s: {e}", flush=True)
+                time.sleep(wait)
+            else:
+                raise
+
+
+def _generate_with_images(prompt, image_paths, retries=3):
+    content = [{"type": "text", "text": prompt}]
+    for img_path in image_paths:
+        with open(img_path, "rb") as f:
+            img_data = base64.b64encode(f.read()).decode("utf-8")
+        content.append({
+            "type": "image_url",
+            "image_url": {"url": f"data:image/png;base64,{img_data}"},
+        })
+    for attempt in range(retries):
+        try:
+            r = client.chat.completions.create(
+                model=VISION_MODEL,
+                max_tokens=8192,
+                messages=[{"role": "user", "content": content}],
+            )
+            return r.choices[0].message.content
+        except Exception as e:
+            if attempt < retries - 1:
+                wait = (attempt + 1) * 10
+                print(f"Vision retry {attempt + 1}/{retries} after {wait}s: {e}", flush=True)
                 time.sleep(wait)
             else:
                 raise
@@ -49,12 +77,14 @@ def _estimate_mcq_count(text_length):
     return 20
 
 
-ARABIC_SUMMARY_PROMPT = """أنت خبير في تلخيص المحتوى الأكاديمي بصيغة انفوجرافيك. قم بتلخيص النص التالي بشكل كامل وشامل ومنسق وواضح يسهل الحفظ والفهم.
+ARABIC_SUMMARY_PROMPT = """أنت خبير في تلخيص المحتوى الأكاديمي بصيغة انفوجرافيك. قم بتلخيص صور الصفحات التالية بشكل كامل وشامل ومنسق وواضح يسهل الحفظ والفهم.
+
+هذه صور من عرض محاضرة (slides). اقرأ النص من كل صورة وقم بتلخيصه.
 
 تعليمات صارمة:
-- تأكد أنك تغطي كامل محتوى النص من البداية للنهاية - لا تترك أي قسم أو نقطة مهمة
-- اذكر كل النقاط الرئيسية والمفاهيم الأساسية مع التفاصيل
-- تجاهل معلومات العنوان مثل اسم الدكتور واسم المادّة ورقم المحاضرة
+- تأكد أنك تغطي كامل محتوى الصور من البداية للنهاية - لا تترك أي شريحة أو نقطة مهمة
+- اذكر كل النقاط الرئيسية والمفاهيم الأساسية والمعادلات والأمثلة
+- تجاهل معلومات العنوان مثل اسم الدكتور واسم المادّة ورقم المحاضرة والجامعة
 
 تنسيق انفوجرافيك - اتبع هذه القواعد بالضبط:
 1. ابدأ بـ "ملخص سريع" - أهم 3-5 نقاط بجمل مختصرة جداً جداً
@@ -63,13 +93,15 @@ ARABIC_SUMMARY_PROMPT = """أنت خبير في تلخيص المحتوى الأ
 4. اختم بـ "نقاط سريعة للمراجعة" - أكثر من 10 نقاط مختصرة في bullet list
 5. كل نقطة سطر أو سطرين بحد أقصى - لا فقرات نصية طويلة أبداً
 
-النص المراد تلخيصه:"""
+الصور:"""
 
-ENGLISH_SUMMARY_PROMPT = """You are an expert in academic content summarization in infographic style. Summarize the following text COMPLETELY and THOROUGHLY.
+ENGLISH_SUMMARY_PROMPT = """You are an expert in academic content summarization in infographic style. Summarize the following slide images COMPLETELY and THOROUGHLY.
+
+These are slides from a lecture. Read the text from each image and summarize it.
 
 Strict instructions:
-- Cover ALL content from beginning to end - do NOT skip any sections
-- Every section and important point must be included
+- Cover ALL content from ALL slides - do NOT skip any slide or point
+- Mention ALL key points, formulas, concepts, and examples
 - Ignore header/title information like professor names, course names, or lecture numbers
 
 Infographic-style formatting:
@@ -79,37 +111,46 @@ Infographic-style formatting:
 4. End with "Quick Review Points" - more than 10 concise bullet points
 5. Each point is 1-2 lines max - never write long paragraphs
 
-The text to summarize:"""
+The images:"""
 
-MCQ_PROMPT_TEMPLATE = """Create exactly {count} Multiple Choice Questions (MCQ) based on the following text.
+MCQ_PROMPT_TEMPLATE_FROM_IMAGES = """Create exactly {count} Multiple Choice Questions (MCQ) based on the following slide images.
+
+These are slides from a lecture. Read the text from each image and create questions.
 
 Rules:
 - Create exactly {count} questions
 - Each question has 4 options (A, B, C, D)
 - One correct answer per question
-- Cover ALL different parts of the content - not just the beginning
-- Questions should span across ALL topics in the text
+- Cover ALL different slides - not just the first ones
+- Questions should span across ALL topics in the slides
 - Vary difficulty levels (easy, medium, hard)
 - Format: Q1: [Question] A) [Option] B) [Option] C) [Option] D) [Option] Answer: [Correct Letter]
-The text:"""
+The images:"""
 
 
-def summarize_arabic(text):
+def summarize_arabic(text, image_paths=None):
+    if image_paths:
+        return _generate_with_images(ARABIC_SUMMARY_PROMPT, image_paths)
     chunks = _chunk_text(text)
     if len(chunks) == 1:
         return _generate(f"{ARABIC_SUMMARY_PROMPT}\n\n{text}")
     return _combine_chunks(chunks, ARABIC_SUMMARY_PROMPT)
 
 
-def summarize_english(text):
+def summarize_english(text, image_paths=None):
+    if image_paths:
+        return _generate_with_images(ENGLISH_SUMMARY_PROMPT, image_paths)
     chunks = _chunk_text(text)
     if len(chunks) == 1:
         return _generate(f"{ENGLISH_SUMMARY_PROMPT}\n\n{text}")
     return _combine_chunks(chunks, ENGLISH_SUMMARY_PROMPT)
 
 
-def generate_mcq(text):
+def generate_mcq(text, image_paths=None):
     count = _estimate_mcq_count(len(text))
+    if image_paths:
+        prompt = MCQ_PROMPT_TEMPLATE_FROM_IMAGES.format(count=count)
+        return _generate_with_images(prompt, image_paths)
     prompt = MCQ_PROMPT_TEMPLATE.format(count=count)
     chunks = _chunk_text(text)
     if len(chunks) == 1:

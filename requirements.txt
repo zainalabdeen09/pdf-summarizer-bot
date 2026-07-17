@@ -1,6 +1,7 @@
 pyrogram>=2.0.106
 tgcrypto
 pdfplumber
+PyMuPDF
 reportlab
 python-dotenv
 openai
